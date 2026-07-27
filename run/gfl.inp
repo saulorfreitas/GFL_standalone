@@ -1,7 +1,7 @@
 
  &run
-  runname   = "shC0z_env2",
-  runlabel  = "shC0z",
+  runname   = "ref",
+  runlabel  = "ref",
   rundata   = "GATE.dat",
   land      =.TRUE.,
  

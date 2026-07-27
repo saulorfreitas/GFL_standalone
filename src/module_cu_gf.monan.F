@@ -104,7 +104,7 @@ module module_cu_gf_monan
       ,n_cldrop,use_random_num,modConvParGF_initialized,use_pass_cloudvol&
       ,use_lcl_ctrl_entr,use_rhu_ctrl_entr,cum_min_cloud_depth,use_sub3d &
       ,cum_fr_min_entr,use_shear_ctrl_entr,use_cwv_ctrl_entr,adv_trigger &
-      ,dcape_threshold,use_cold_start
+      ,dcape_threshold,use_cold_start,cum_min_up_cld_frc
 
    public makeDropletNumber,makeIceNumber,FractLiqF                      &
       ,coldPoolStart,readGFConvParNML,initModConvParGF,cu_gf_monan_driver&
@@ -294,7 +294,9 @@ module module_cu_gf_monan
    logical :: ave_from_surface = .false.     != 
    
    logical :: use_inv_layers   = .false. 
-   logical :: direct_coupl_conv_rad = .true. 
+   logical :: direct_coupl_conv_rad
+   real, dimension(maxiens) :: cum_min_up_cld_frc ! = (/0.02,  0.07,  0.05/) ! deep, shallow, congestus
+   real :: min_up_cld_frc
    !
    !--- proportionality constant to estimate pressure
    !--- gradient of updraft (Zhang and Wu, 2003, JAS) => REAL, PARAMETER ::    pgcon=-0.55
@@ -996,6 +998,7 @@ module module_cu_gf_monan
             T_star         =  cum_t_star         (plume)
             fr_min_entr    =  cum_fr_min_entr    (plume)
 
+            min_up_cld_frc =  cum_min_up_cld_frc (plume)
             !
             !-- set the temp and water vapor anomalies from the sub-grid scale variability 
             call set_Tq_pertub (use_excess,its,ite,itf,xlandi,ztexec,zqexec,cum_ztexec,cum_zqexec)
@@ -1237,7 +1240,7 @@ module module_cu_gf_monan
                   adp = clwup5d(k,i,j,deep)*conv_cld_fr5d(k,i,j,deep)
                   amd = clwup5d(k,i,j,mid )*conv_cld_fr5d(k,i,j,mid )
                   ash = clwup5d(k,i,j,shal)*conv_cld_fr5d(k,i,j,shal)
-               !-- in updraft liq water content ( check the array config clwup5d(kts:kte,its:ite,jts:jte,maxiens) )
+                  !-- in updraft liq water content
                   qc_cu (i,k,j) = (adp + amd + ash) * fixout_qv(i) * FractLiqF(temp_old(k,i))               
                !-- in updraft ice water content
                   qi_cu (i,k,j) = (adp + amd + ash) * fixout_qv(i) * (1.0-FractLiqF(temp_old(k,i)))
@@ -2444,19 +2447,20 @@ module module_cu_gf_monan
       ! 
       !-- miscelaneous procedures for output and/or debug
       !
-      !--- for tracer convective transport / outputs
+      !--- for tracer convective transport / radiation coupling / outputs
       !
-      do vtp_index = get_num_elements(vec_ok),1,-1
-         i = get_data_value(vec_ok,vtp_index)
-         do k=kts,ktf
-            tup   (k,i) = tempco(k,i) !in-updraft temp
-            cupclw(k,i) = qrco  (k,i) !in-updraft condensed water
-            clfrac(k,i) = (xmb(i)/sig(i)) * zuo(k,i) / (rho(k,i)*vvel2d(k,i)) !in-updradt cloud fraction
-            clfrac(k,i) = min(1., max(clfrac(k,i),0.05))
+      if(min_up_cld_frc > 1.e-6) then
+         do vtp_index = get_num_elements(vec_ok),1,-1
+            i = get_data_value(vec_ok,vtp_index)
+            do k=kts,ktf
+               tup   (k,i) = tempco(k,i) !in-updraft temp
+               cupclw(k,i) = qrco  (k,i) !in-updraft condensed water
+               clfrac(k,i) = xmb(i) * zuo(k,i) / (rho(k,i)*vvel2d(k,i)) ! updradt cloud fraction
+               clfrac(k,i) = min(1., max(clfrac(k,i),min_up_cld_frc))
+            end do
+            tup (kte,i) = t_cup(kte,i)
          end do
-         tup (kte,i) = t_cup(kte,i)
-      end do
-
+      endif
       !--- for outputs (only deep plume)
       !
       if( trim(cumulus) == 'deep') then
@@ -6176,7 +6180,8 @@ module module_cu_gf_monan
          ,add_coldpool_clos,add_coldpool_trig,n_cldrop                            &
          ,output_sound,use_pass_cloudvol,use_lcl_ctrl_entr,use_rhu_ctrl_entr      &
          ,cum_min_cloud_depth,use_sub3d,cum_fr_min_entr,use_shear_ctrl_entr       &
-         ,use_cwv_ctrl_entr,adv_trigger,dcape_threshold,use_cold_start
+         ,use_cwv_ctrl_entr,adv_trigger,dcape_threshold,use_cold_start            &
+         ,cum_min_up_cld_frc
 
       if(present(IO_NODE)) then 
          local_io_node = IO_NODE
@@ -6231,6 +6236,7 @@ module module_cu_gf_monan
       if(icumulus_gf(mid) /= OFF) then
          use_inv_layers = .true.
       endif
+      if(maxval(cum_min_up_cld_frc) < 1.e-6) direct_coupl_conv_rad = .false.
       
       if(mynum==local_io_node) then
          !- print the namelist
@@ -6242,6 +6248,7 @@ module module_cu_gf_monan
          print*, 'cum_fr_min_entr    ' , real(cum_fr_min_entr    ,4)
          print*, 'cum_min_cloud_depth' , real(cum_min_cloud_depth,4)
          print*, 'closure_choice     ' , closure_choice
+         print*, 'cum_min_up_cld_frc ' , real(cum_min_up_cld_frc ,4)
          print*, 'use_sub3d          ' , use_sub3d
          print*, 'use_scale_dep      ' , use_scale_dep
          print*, 'sig_factor         ' , real(sig_factor         ,4)
@@ -6287,6 +6294,7 @@ module module_cu_gf_monan
          print*, 'use_smooth_prof    ' , use_smooth_prof
          print*, 'cum_use_smooth_tend' , cum_use_smooth_tend
          print*, 'use_random_num     ' , use_random_num
+         print*, 'overshoot          ' , real(overshoot          ,4)
 
          print*,'!---- the cloud microphysics'
          print*, 'autoconv           ' , autoconv
@@ -6312,8 +6320,8 @@ module module_cu_gf_monan
 
          print*,'!---- couplings w/ other parameterizations'
          print*, 'lightning_diag     ' , lightning_diag
-         print*, 'overshoot          ' , real(overshoot          ,4)
          print*, 'liq_ice_number_conc' , liq_ice_number_conc
+         print*, 'dire_coupl_conv_rad' , direct_coupl_conv_rad
 
          print*, '!----misc controls'
          print*, 'output_sound       ' , output_sound
@@ -8625,6 +8633,8 @@ module module_cu_gf_monan
                           ,13.0e-4 & !shallow
                           ,20.0e-4 & !mid
                          /)
+      cum_min_up_cld_frc= (/0.02,  0.07,  0.05/) ! deep, shallow, congestus
+      direct_coupl_conv_rad = .true.
       use_lcl_ctrl_entr = 0
       use_pass_cloudvol = 0
       use_rhu_ctrl_entr = 0
@@ -9900,6 +9910,7 @@ module module_cu_gf_monan
           real    ,dimension (shall_closures)  :: xff_shal
           !-- tuning numbers for the TKE-based closure for shallow convection   
           real,parameter :: p_k1 = 1.2, p_cloud_area = 0.10
+         !real,parameter :: p_k1 = 1.6, p_cloud_area = 0.15
           
           !-- for mid
           real             :: KE_gf,W_cb

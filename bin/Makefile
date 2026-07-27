@@ -17,7 +17,7 @@ EXE=$(BASE).x
 ARC=$(BASE).a
 
 # Opcoes para o compilador gfortran:
-#GNU_OPTS=-O0 -ffree-form -ffree-line-length-none #-fdefault-real-8
+# GNU_OPTS=-O0 -ffree-form -ffree-line-length-none #-fdefault-real-8
 GNU_OPTS=-O0 -ffree-form -fno-range-check -ffree-line-length-none -fallow-argument-mismatch \
  -Wall -fbacktrace -g -fcheck=bounds -fcheck=all -finit-real=nan -unused
 
