@@ -1,10 +1,10 @@
 &GF_NML
 
-  icumulus_gf   = 1,1,0,                    != trimodal plume (deep ,shallow ,congestus)
+  icumulus_gf   = 1,0,0,                    != trimodal plume (deep ,shallow ,congestus)
   
   closure_choice    = 10,10,3,              != closure for the mass flux at the cloud base
   
-  cum_entr_rate   = 1.e-4, 13.e-4, 20.e-4,  != initial gross entrainment rate for 
+  cum_entr_rate   = -999., 13.e-4, 20.e-4,  != initial gross entrainment rate for 
                                             != deep, shallow, congestus
 
   cum_fr_min_entr = 0.01,0.1,0.1,           != fraction of the mininum entraiment rate in terms
@@ -26,7 +26,7 @@
   use_pass_cloudvol = 0,
   use_lcl_ctrl_entr = 0,
   use_rhu_ctrl_entr = 0,
-  use_shear_ctrl_entr=0,
+  use_shear_ctrl_entr=-3,
   use_cwv_ctrl_entr = 0,
   convection_tracer = 0,           != 0/1:  turn on/off the "convection" tracer
   add_coldpool_clos = 0,           ! add the the mass flux associated to the W @ leading of the gust front

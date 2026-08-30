@@ -116,7 +116,7 @@ program GFL_1d_driver
    ENDIF
 
    !- general  initialization ---------------------------------------
-   dx_p           = 22000. !meters
+   dx_p           = 30000. !meters
    areaCell       = dx_p*dx_p
    dt             = 450.   !seconds
    time           = 0.
