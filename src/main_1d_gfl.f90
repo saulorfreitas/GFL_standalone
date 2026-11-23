@@ -145,7 +145,7 @@ program GFL_1d_driver
 
 !- big loop on the gate soundings
    do jl=1,klon_LOCAL !klon=number of soundings
-   !  do jl=10,10 !klon=number of soundings
+     !do jl=111,111 !klon=number of soundings
 
     time=time+dt
     !if(time/86400. > 2.) cycle

@@ -1,6 +1,6 @@
 
  &run
-  runname   = "shearM4",
+  runname   = "ref2",
   runlabel  = "ref2",
   rundata   = "GATE.dat",
   land      =.TRUE.,
