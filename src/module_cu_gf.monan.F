@@ -104,7 +104,7 @@ module module_cu_gf_monan
       ,n_cldrop,use_random_num,modConvParGF_initialized,use_pass_cloudvol&
       ,use_lcl_ctrl_entr,use_rhu_ctrl_entr,cum_min_cloud_depth,use_sub3d &
       ,cum_fr_min_entr,use_shear_ctrl_entr,use_cwv_ctrl_entr,adv_trigger &
-      ,dcape_threshold,use_cold_start,cum_min_up_cld_frc,use_elev_conv
+      ,dcape_threshold,cum_min_up_cld_frc,use_elev_conv
 
    public makeDropletNumber,makeIceNumber,FractLiqF                      &
       ,coldPoolStart,readGFConvParNML,initModConvParGF,cu_gf_monan_driver&
@@ -180,7 +180,8 @@ module module_cu_gf_monan
 
    integer :: use_scale_dep     != 0/1:  scale dependence flag, default = 1
 
-   integer :: use_elev_conv     != 0/1:  elevated convection flag, default = 1
+   integer :: use_elev_conv     != 0: original source; 1: elevated fallback;
+                                !  default = 1
 
    integer :: dicycle           != 0/1/2:  diurnal cycle closure, default = 1
                                 != 2 use not as a closure, but as a trigger function
@@ -282,10 +283,6 @@ module module_cu_gf_monan
    real    ::  min_cloud_depth   != minimum cloud depth for activate convection
    integer ::  use_excess        != default= 1   - use for t,q excess sub-grid scale variability
    integer ::  use_smooth_tend   != default  1,1,1,
-
-   !--- make less restrictive the activation of deep convection on the first 24h time integration
-   integer :: use_cold_start     != 0/1 default 0
-   real    :: fac_cold_start  = 1.0
     
    !--- General internal controls for the diverse options in GF
 
@@ -422,7 +419,7 @@ module module_cu_gf_monan
               ,its, ite, jts, jte, kts, kte   &
               ,itimestep,mynum                &
               ,dp_dens, sh_dens, cg_dens      &
-              ,dp_ierr, sh_ierr, cg_ierr      )
+              ,dp_ierr, sh_ierr, cg_ierr )
 
 
 ! --- vars need to be implemented
@@ -566,7 +563,7 @@ module module_cu_gf_monan
       character(len=6)  :: c_itimestep
       character(len=128) :: outname
       logical :: debug_mpas
-      real :: adp,amd,ash
+      real :: adp,amd,ash,landfactor
       !print*,'================================================================'
       !print*,'itimestep',itimestep
       !print*,'mpas qv', maxval(abs(rqvcuten(its:ite,kts:kte,jts:jte))),mynum
@@ -636,8 +633,6 @@ module module_cu_gf_monan
       
       !print*,"buoyx kJ/kg - Wlpool m/s",1.e-3*maxval(buoyx(its:ite,kts:kte,jts:jte)),1.e-3*minval(buoyx(its:ite,kts:kte,jts:jte))&
       !              ,maxval(wlpool(its:ite,jts:jte)),minval(wlpool(its:ite,jts:jte))
-      !fac_cold_start = 1.0
-       if(use_cold_start == 1) fac_cold_start = allev_initial(itimestep,dt)
 
       !-- big loop over j dimension
       j_loop: do j = jts,jtf
@@ -1239,9 +1234,10 @@ module module_cu_gf_monan
             do i = its,itf
                if(do_this_column(i,j) == 0) cycle
                do k = kts,kte
-                  adp = clwup5d(k,i,j,deep)*conv_cld_fr5d(k,i,j,deep)
-                  amd = clwup5d(k,i,j,mid )*conv_cld_fr5d(k,i,j,mid )
-                  ash = clwup5d(k,i,j,shal)*conv_cld_fr5d(k,i,j,shal)
+                  landfactor = (1.-xlandi(i)) + 0.5*xlandi(i) ! = 1, land ; = 0.5, ocean
+                  adp = clwup5d(k,i,j,deep)*conv_cld_fr5d(k,i,j,deep)*landfactor
+                  amd = clwup5d(k,i,j,mid )*conv_cld_fr5d(k,i,j,mid )*landfactor
+                  ash = clwup5d(k,i,j,shal)*conv_cld_fr5d(k,i,j,shal)*landfactor
                   !-- in updraft liq water content
                   qc_cu (i,k,j) = (adp + amd + ash) * fixout_qv(i) * FractLiqF(temp_old(k,i))               
                   !-- in updraft ice water content
@@ -1880,7 +1876,7 @@ module module_cu_gf_monan
       
       loop_entr_trigger: do i_step_ent = 1,step_ent
             
-           if (trim(cumulus) == 'deep' .and. use_elev_conv >= 1) k22 = k22_environment_seed
+           if (trim(cumulus) == 'deep' .and. use_elev_conv == 1) k22 = k22_environment_seed
            elevated_source=.false.;elevated_dq=0.;elevated_dt=0.    
            !
            !---- tmp
@@ -1891,17 +1887,16 @@ module module_cu_gf_monan
            !--- formulation 1: reescale entrainment rate in terms of the grid spacing (Zhao et al 2024, GRL https://doi.org/10.1029/2024GL110735)
            !--- and also use larger initial entrainment rate as trigger function
            if(  entr_rate_input < 0.0 ) then 
-             !entr_rescaled(:) = (delta_ref/dx(:))**0.2 * fac_cold_start 
+             !entr_rescaled(:) = (delta_ref/dx(:))**0.2 
              !entr_rate    (:) = entr_ref * entr_rescaled(:) * entr_red(i_step_ent) * entr_factor
              !min_entr_rate    = entr_ref * fr_min_entr * minval(entr_rescaled)
              do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
-                 entr_rate (i) = entr_dx(dx(i)/1000.) * fac_cold_start * entr_red(i_step_ent) * entr_factor
-                 print*,'en=',entr_rate(i),dx(i)/1000.
+                 entr_rate (i) = entr_dx(dx(i)/1000.) * entr_red(i_step_ent) * entr_factor
              enddo
              min_entr_rate    = minval(entr_rate) * fr_min_entr
            else
            !--- formulation 2: using the namelist definition      
-              entr_rate(:)  = entr_rate_input * fac_cold_start
+              entr_rate(:)  = entr_rate_input
               min_entr_rate = entr_rate_input * fr_min_entr
            endif
            !--- increase the entrainment rate over the oceans
@@ -1968,9 +1963,9 @@ module module_cu_gf_monan
            !
            !--- determine the level of convective cloud base  - kbcon, cloud top - ktop
            !
-           if( use_elev_conv >= 1 .and. trim(cumulus) == 'deep' ) then
+           if( use_elev_conv == 1 .and. trim(cumulus) == 'deep' ) then
                
-               !--- check for elevated convection cloud base
+               !--- mode 1 checks elevated sources
                call cup_cloud_limits2(cumulus,ierrc,ierr,cap_max_increment,cap_max,heo_cup,heso_cup,qo_cup          &
                                      ,qeso_cup,po,po_cup,zo_cup,heo,hkbo,qo,qeso,entr_rate_2d,hcot,k22,kbmax        &
                                      ,klcl,kbcon,ktop,depth_neg_buoy,frh_bcon,start_level,max_ktop,zqexec,ztexec    &
@@ -4356,7 +4351,6 @@ module module_cu_gf_monan
                                        ,w_large_scale, grid_factor, mse_add
       real   , dimension (its:ite) ::   x_add,cap_max, local_ierr
       real   , dimension (kts:kte,its:ite) ::   h_env_eff
-
       logical :: retry_accepted
       integer :: retry_reason,retry_source,retry_base,retry_top
       real :: retry_profile(kts:kte)
@@ -4530,6 +4524,7 @@ module module_cu_gf_monan
       if(cumulus == 'deep') then
             min_deep_top=500. ! mbar 
             if(icumulus_gf(mid) == OFF) min_deep_top=600. ! mbar            
+
             do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)            
                cloud_depth =  po_cup(kbcon(i),i)-po_cup(ktop(i),i)
                if(po_cup(ktop(i),i) > min_deep_top .or. cloud_depth < min_cloud_depth ) then
@@ -6519,7 +6514,7 @@ module module_cu_gf_monan
          ,add_coldpool_clos,add_coldpool_trig,n_cldrop                            &
          ,output_sound,use_pass_cloudvol,use_lcl_ctrl_entr,use_rhu_ctrl_entr      &
          ,cum_min_cloud_depth,use_sub3d,cum_fr_min_entr,use_shear_ctrl_entr       &
-         ,use_cwv_ctrl_entr,adv_trigger,dcape_threshold,use_cold_start            &
+         ,use_cwv_ctrl_entr,adv_trigger,dcape_threshold                           &
          ,cum_min_up_cld_frc,use_elev_conv
 
       if(present(IO_NODE)) then 
@@ -6538,6 +6533,12 @@ module module_cu_gf_monan
          open (nlunit,file=fn_nml,status='old',form='formatted')
          read (nlunit,nml=GF_NML)
          close(nlunit)
+      endif
+
+      ! Reject unsupported modes rather than silently using the mode-0 branch.
+      if (use_elev_conv /= 0 .and. use_elev_conv /= 1) then
+         if (mynum == local_io_node) write (6, *) 'Unsupported use_elev_conv: ', use_elev_conv
+         error stop 'use_elev_conv must be 0 or 1'
       endif
 
       if(present(config_gf_cporg)) then
@@ -6612,7 +6613,6 @@ module module_cu_gf_monan
          print*, 'use_cwv_ctrl_entr  ' , use_cwv_ctrl_entr
          print*, 'adv_trigger        ' , adv_trigger
          print*, 'dcape_threshold    ' , dcape_threshold
-         print*, 'use_cold_start     ' , use_cold_start
          print*,'!--- controls rainfall evaporation'
          print*, 'use_rebcb          ' , use_rebcb
          print*, 'downdraft          ' , downdraft
@@ -7110,7 +7110,7 @@ module module_cu_gf_monan
       !
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
-         
+
          k22(i)=maxloc(heo_cup(start_k22:kbmax(i)+1,i),1)+start_k22-1
          !k23   =maxloc(heo_cup(k22(i)+1 :kbmax(i)+1,i),1)+k22(i)
          !print*,'maxloc k22',k22(i),k23
@@ -9017,19 +9017,18 @@ module module_cu_gf_monan
 
       !-- inicializa as variáveis do módulo
       icumulus_gf       = (/1, 1, 0/)
-      closure_choice    = (/10,10, 3/)
+      closure_choice    = (/-999,10, 3/)
       cum_entr_rate     = (/       &
                            -999.0  & !deep
                           ,13.0e-4 & !shallow
                           ,20.0e-4 & !mid
                          /)
-      cum_min_up_cld_frc= (/0.02,  0.07,  0.05/) ! deep, shallow, congestus
+      cum_min_up_cld_frc= (/0.04,  0.10,  0.08/) ! deep, shallow, congestus
       use_lcl_ctrl_entr = 0
       use_pass_cloudvol = 0
       use_rhu_ctrl_entr = 0
       use_shear_ctrl_entr=0
       use_cwv_ctrl_entr = 0
-      use_cold_start    = 1
       adv_trigger       = 0
       dcape_threshold   = 70.
       use_tracer_transp = 0 
@@ -9043,7 +9042,7 @@ module module_cu_gf_monan
 
       convection_tracer = 1 
       use_memory        = 0 
-      add_coldpool_clos = 4
+      add_coldpool_clos = 0
       add_coldpool_trig = 0
       tau_ocea_cp       = 3600. 
       tau_land_cp       = 7200. 
@@ -9056,12 +9055,12 @@ module module_cu_gf_monan
       
       dicycle           = 2 
       cum_t_star        = (/1., -99., -99./)
-      use_elev_conv     = 0
+      use_elev_conv     = 1
       downdraft         = 1   
       use_rebcb         = 1 
       irainevap         = 0
       cum_fr_min_entr   = (/0.01, 0.1, 0.1/)
-      cum_max_edt_land  = (/0.50, 0.00, 0.30/)
+      cum_max_edt_land  = (/0.30, 0.00, 0.30/)
       cum_max_edt_ocean = (/0.45, 0.00, 0.40/)
       cum_use_excess    = (/1, 1, 1/)
       cum_ave_layer     = (/50., 30., 30./)
@@ -11583,8 +11582,6 @@ module module_cu_gf_monan
                     tau_ecmwf(i)= min(10800., max(1200.,tau_ecmwf(i)))
                  enddo
               endif
-              if(use_cold_start==1 .and. fac_cold_start<0.99) tau_ecmwf(:) = tau_ecmwf(:)*fac_cold_start
-
       end subroutine get_timescales
 !---------------------------------------------------------------------------------------------!
       subroutine dicycle_closure_trigger(aa1_bl,aa1,t,tn,q,qo,dtime,po_cup,zo_cup,us,vs          &
@@ -11650,22 +11647,7 @@ module module_cu_gf_monan
 
 
       end subroutine dicycle_closure_trigger 
-!---------------------------------------------------------------------------------------------!
-      real function allev_initial(itimestep,dt)
-        implicit none
-        real,    parameter  :: sharpness = 1
-        real    ,parameter  :: maxseconds=86400.
-        integer ,intent(in) :: itimestep
-        real    ,intent(in) :: dt
-        integer :: max_timesteps
-        real    :: width2 
-        max_timesteps = nint(maxseconds/dt)
-        width2        = real(max_timesteps/6)
-        allev_initial = 0.5 * (1.0 + tanh(sharpness * (itimestep - (2*max_timesteps/3) ) / width2))
-        allev_initial = min(max(allev_initial,0.7),1.0)
 
-        !print*,"alle", itimestep,max_timesteps,width2,allev_initial,dt
-      end function
 !---------------------------------------------------------------------------------------------!
       subroutine compute_VSR(itf,ktf,its,ite,kts,kte,ierr,u0,v0,z0,zlcl_sfc,V_SR)
           implicit none
@@ -12692,13 +12674,12 @@ end subroutine retry_elevated_after_code33
 !---------------------------------------------------------------------------------------------!
 pure elemental function entr_dx(dx) result(e)
   implicit none
-  real, intent(in) :: dx       ! Grid spacing in km; must be > 0
-  real :: e                   ! Entrainment rate in m^-1
+  real, intent(in)  :: dx  ! local grid spacing in km; must be > 0
+  real :: e                ! entrainment rate in m^-1
   real :: t, w
 
   if (dx >= 12.0) then
-    e = 0.80e-3
-    return
+    e = 0.80e-3 ; return
   end if
 
   e = 0.90e-3 * (10.0 / dx)**0.20
@@ -12710,7 +12691,6 @@ pure elemental function entr_dx(dx) result(e)
   end if
 end function entr_dx
 !---------------------------------------------------------------------------------------------!
-
 end  module module_cu_gf_monan
 
 
